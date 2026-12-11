@@ -1,4 +1,15 @@
 {
   "description": "Manual road overrides for Erie Golf Cart Navigation Map. Matched by midpoint coordinates + street name so fixes survive network rebuilds.",
-  "fixes": []
+  "fixes": [
+    {
+      "id": "ROAD-001",
+      "name": "Jay Road",
+      "midLat": 40.05149,
+      "midLon": -105.05636,
+      "status": "allowed",
+      "speed": 25,
+      "oneway": 0,
+      "note": "Jay Rd drops to 25 mph east of Delechant Dr approaching East County Line Rd (connects Erie Village to Old Town)"
+    }
+  ]
 }
