@@ -359,12 +359,102 @@ function isManualFixEnabled(props) {
 function renderManualFixes() {
   layers.manualFixes.clearLayers();
   const gj = state.manualFixes;
-  if (!gj || !gj.features) return;
+  const trailFeats = gj?.features || [];
+  const roadFixList = state.roadFixes?.fixes || [];
 
-  const total = gj.features.length;
-  const activeCount = gj.features.filter((f) => isManualFixEnabled(f.properties)).length;
+  const total = trailFeats.length + roadFixList.length;
+  const activeTrails = trailFeats.filter((f) => isManualFixEnabled(f.properties)).length;
+  const activeCount = activeTrails + roadFixList.length;
   const countEl = document.getElementById('mf-count-label');
   if (countEl) countEl.textContent = `(${activeCount}/${total})`;
+
+  // 1. Render Manual Road Fixes on the same toggleable Manual Fixes overlay
+  for (const rf of roadFixList) {
+    const matchedEdge =
+      state.network?.edges.find((e) => e.rf === rf.id) ||
+      state.network?.edges.find((e) => {
+        if (e.s === 'trail') return false;
+        const m = e.c[Math.floor(e.c.length / 2)];
+        return haversineMeters(m[0], m[1], rf.midLat, rf.midLon) < 25;
+      });
+    if (!matchedEdge) continue;
+
+    const coords = matchedEdge.c;
+    L.polyline(coords, {
+      color: '#ffffff',
+      weight: 9,
+      opacity: 0.85,
+      renderer: canvasRenderer,
+      interactive: false,
+    }).addTo(layers.manualFixes);
+
+    const roadLine = L.polyline(coords, {
+      color: '#f59e0b',
+      weight: 5,
+      dashArray: '8, 4',
+      opacity: 0.95,
+      renderer: canvasRenderer,
+      interactive: true,
+    });
+
+    const openRoadFixOverlayPopup = (latlng) => {
+      if (state.admin.active && state.admin.tool === 'connect') {
+        handleQuickConnectClick(latlng.lat, latlng.lng, rf.name);
+        return;
+      }
+      if (state.admin.active && state.admin.tool === 'draw') {
+        addDrawPoint(latlng.lat, latlng.lng);
+        return;
+      }
+      if (state.admin.active) {
+        openAdminRoadEditor(matchedEdge, latlng);
+        return;
+      }
+      const dirLabel = Number(rf.oneway) === 0 ? 'Two-Way' : Number(rf.oneway) === 1 ? 'One-Way' : 'One-Way (Rev)';
+      const stLabel =
+        rf.status === 'allowed' ? 'Allowed' : rf.status === 'exempt' ? 'Exempt (§ 6-11-14)' : 'Prohibited';
+      const stCls = rf.status === 'prohibited' ? 'badge-prohibited' : 'badge-allowed';
+      const wrap = document.createElement('div');
+      wrap.className = 'road-popup';
+      wrap.innerHTML = `
+        <h4>${escapeHtml(rf.id)} · ${escapeHtml(rf.name)}</h4>
+        <div class="badge-row" style="margin-bottom:6px">
+          <span class="badge badge-warn">Manual Road Fix</span>
+          <span class="badge ${stCls}">${rf.speed} mph · ${stLabel}</span>
+        </div>
+        <div class="popup-meta">
+          <strong>Direction:</strong> ${dirLabel}<br/>
+          ${escapeHtml(rf.note || 'Manual community road speed/status correction.')}<br/>
+          <span style="font-size:11px;color:#64748b">Source file: <code>data/manual_road_fixes.json</code></span>
+        </div>
+      `;
+      openMapPopup(latlng, wrap);
+    };
+
+    roadLine.on('click', (ev) => {
+      L.DomEvent.stopPropagation(ev);
+      openRoadFixOverlayPopup(ev.latlng);
+    });
+    roadLine.addTo(layers.manualFixes);
+
+    const mid = coords[Math.floor(coords.length / 2)];
+    const rDot = L.circleMarker(mid, {
+      radius: 5,
+      fillColor: '#f59e0b',
+      color: '#ffffff',
+      weight: 2,
+      fillOpacity: 0.98,
+      renderer: canvasRenderer,
+    });
+    rDot.on('click', (ev) => {
+      L.DomEvent.stopPropagation(ev);
+      openRoadFixOverlayPopup(ev.latlng);
+    });
+    rDot.addTo(layers.manualFixes);
+  }
+
+  // 2. Render Manual Trail Fixes
+  if (!trailFeats.length) return;
 
   const catLabels = {
     osm_underpass_bridge: 'Underpass / Bridge / Crossing (OSM)',
@@ -372,9 +462,10 @@ function renderManualFixes() {
     osm_missing_segment: 'Missing GIS Link (Confirmed in OSM)',
     arterial_crossing_gap: 'Suspected Arterial Trail Crossing',
     suspected_trail_gap: 'Suspected Mid-Trail Gap (Verify Satellite)',
+    manual_trail_connection: 'Manual Trail Connection',
   };
 
-  for (const feat of gj.features) {
+  for (const feat of trailFeats) {
     const p = feat.properties || {};
     const coords = (feat.geometry?.coordinates || []).map((c) => [c[1], c[0]]);
     if (coords.length < 2) continue;
@@ -1912,17 +2003,7 @@ function renderAdminFixesList() {
 
 function renderAdminRoadHighlights() {
   layers.adminRoadHighlight.clearLayers();
-  if (!state.admin.active || !state.network) return;
-  for (const edge of state.network.edges) {
-    if (!edge.rf && !findSavedRoadFixForEdge(edge)) continue;
-    L.polyline(edge.c, {
-      color: '#f59e0b',
-      weight: 8,
-      opacity: 0.72,
-      renderer: canvasRenderer,
-      interactive: false,
-    }).addTo(layers.adminRoadHighlight);
-  }
+  renderManualFixes();
 }
 
 function findSavedRoadFixForEdge(edge) {
