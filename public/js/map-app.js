@@ -21,9 +21,11 @@ const state = {
   pickMode: null, // 'start' | 'end' | 'reach' | null
   admin: {
     active: false,
-    tool: 'road', // 'road' | 'draw'
+    tool: 'connect', // 'connect' | 'road' | 'draw'
     dirty: false,
     drawPoints: [], // [[lat, lon], ...]
+    connectFirst: null, // { lat, lon, label }
+    lastQuickFixId: null,
   },
   options: { ...DEFAULT_OPTIONS, overrides: loadOverrides() },
   lastRoute: null,
@@ -161,12 +163,22 @@ function initMap() {
   layers.adminDraw = L.layerGroup().addTo(map);
 
   map.on('click', (ev) => {
+    if (state.admin.active && state.admin.tool === 'connect') {
+      handleQuickConnectClick(ev.latlng.lat, ev.latlng.lng);
+      return;
+    }
     if (state.admin.active && state.admin.tool === 'draw') {
       addDrawPoint(ev.latlng.lat, ev.latlng.lng);
       return;
     }
     if (state.pickMode) {
       handleMapPick(ev.latlng.lat, ev.latlng.lng);
+    }
+  });
+
+  map.on('mousemove', (ev) => {
+    if (state.admin.active && state.admin.tool === 'connect' && state.admin.connectFirst) {
+      renderQuickConnectPreview([ev.latlng.lat, ev.latlng.lng]);
     }
   });
 }
@@ -214,6 +226,11 @@ function renderRoadNetwork() {
     });
 
     poly.on('click', (ev) => {
+      if (state.admin.active && state.admin.tool === 'connect') {
+        L.DomEvent.stopPropagation(ev);
+        handleQuickConnectClick(ev.latlng.lat, ev.latlng.lng, edge.n);
+        return;
+      }
       if (state.admin.active && state.admin.tool === 'draw') {
         L.DomEvent.stopPropagation(ev);
         addDrawPoint(ev.latlng.lat, ev.latlng.lng);
@@ -297,13 +314,26 @@ function renderTrails(trailsGeoJson) {
       renderer: canvasRenderer,
     }),
     onEachFeature: (feat, lyr) => {
-      lyr.bindPopup(
-        `<div class="road-popup">
-          <h4>${escapeHtml(feat.properties?.name || 'Town of Erie Trail')}</h4>
-          <span class="badge badge-prohibited">Prohibited for Golf Carts</span>
-          <div class="popup-meta">Town of Erie sidewalks, paths, and multi-use trails are strictly closed to golf cars under Municipal Code § 6-11-14.</div>
-        </div>`
-      );
+      const tName = feat.properties?.name || 'Town of Erie Trail';
+      lyr.on('click', (ev) => {
+        L.DomEvent.stopPropagation(ev);
+        if (state.admin.active && state.admin.tool === 'connect') {
+          handleQuickConnectClick(ev.latlng.lat, ev.latlng.lng, tName);
+          return;
+        }
+        if (state.admin.active && state.admin.tool === 'draw') {
+          addDrawPoint(ev.latlng.lat, ev.latlng.lng);
+          return;
+        }
+        openMapPopup(
+          ev.latlng,
+          `<div class="road-popup">
+            <h4>${escapeHtml(tName)}</h4>
+            <span class="badge badge-prohibited">Prohibited for Golf Carts</span>
+            <div class="popup-meta">Town of Erie sidewalks, paths, and multi-use trails are strictly closed to golf cars under Municipal Code § 6-11-14.</div>
+          </div>`
+        );
+      });
     },
   }).addTo(layers.trails);
 }
@@ -415,8 +445,12 @@ function renderManualFixes() {
           <span class="badge ${curEnabled ? 'badge-exempt' : 'badge-warn'}">${
             curEnabled ? 'Active in Trail Routing' : 'Needs Satellite Review (Off)'
           }</span>
-          <span class="badge ${p.confidence === 'high' ? 'badge-allowed' : 'badge-warn'}">${
-            p.confidence === 'high' ? 'High Confidence' : 'Medium Confidence'
+          <span class="badge ${p.confidence === 'verified' || p.confidence === 'high' ? 'badge-allowed' : 'badge-warn'}">${
+            p.confidence === 'verified'
+              ? 'Satellite Verified'
+              : p.confidence === 'high'
+              ? 'High Confidence'
+              : 'Medium Confidence'
           }</span>
         </div>
         <div class="popup-meta">
@@ -457,6 +491,14 @@ function renderManualFixes() {
 
     line.on('click', (ev) => {
       L.DomEvent.stopPropagation(ev);
+      if (state.admin.active && state.admin.tool === 'connect') {
+        handleQuickConnectClick(ev.latlng.lat, ev.latlng.lng, p.name || p.id || 'Trail Fix');
+        return;
+      }
+      if (state.admin.active && state.admin.tool === 'draw') {
+        addDrawPoint(ev.latlng.lat, ev.latlng.lng);
+        return;
+      }
       openFixPopup(ev.latlng);
     });
     line.addTo(layers.manualFixes);
@@ -473,6 +515,14 @@ function renderManualFixes() {
     });
     dot.on('click', (ev) => {
       L.DomEvent.stopPropagation(ev);
+      if (state.admin.active && state.admin.tool === 'connect') {
+        handleQuickConnectClick(ev.latlng.lat, ev.latlng.lng, p.name || p.id || 'Trail Fix');
+        return;
+      }
+      if (state.admin.active && state.admin.tool === 'draw') {
+        addDrawPoint(ev.latlng.lat, ev.latlng.lng);
+        return;
+      }
       openFixPopup(ev.latlng);
     });
     dot.addTo(layers.manualFixes);
@@ -1822,26 +1872,178 @@ function addDrawPoint(lat, lon) {
   renderAdminDrawPreview();
 }
 
+function projectOntoSegment(lat, lon, aLat, aLon, bLat, bLon) {
+  const dx = bLon - aLon;
+  const dy = bLat - aLat;
+  const len2 = dx * dx + dy * dy;
+  let t = 0;
+  if (len2 > 1e-14) {
+    t = ((lon - aLon) * dx + (lat - aLat) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+  }
+  const pLat = aLat + dy * t;
+  const pLon = aLon + dx * t;
+  return { lat: pLat, lon: pLon, distM: haversineMeters(lat, lon, pLat, pLon) };
+}
+
+function snapToNearestRoadOrTrail(lat, lon, hintLabel) {
+  let best = null;
+  let bestDist = 32; // snap within ~105 ft to exact road/trail geometry
+
+  for (const edge of state.network?.edges || []) {
+    if (edge.s === 'private' || edge.s === 'manual_fix_disabled' || edge.hc === 1) continue;
+    const c = edge.c;
+    // Quick bbox reject
+    const p0 = c[0];
+    if (Math.abs(p0[0] - lat) > 0.008 || Math.abs(p0[1] - lon) > 0.01) continue;
+    for (let i = 0; i < c.length - 1; i++) {
+      const proj = projectOntoSegment(lat, lon, c[i][0], c[i][1], c[i + 1][0], c[i + 1][1]);
+      if (proj.distM < bestDist) {
+        bestDist = proj.distM;
+        best = { lat: proj.lat, lon: proj.lon, label: edge.n || hintLabel || 'Road/Trail' };
+      }
+    }
+  }
+
+  if (best) return best;
+  return { lat, lon, label: hintLabel || 'Map Point' };
+}
+
+function renderQuickConnectPreview(cursorPt = null) {
+  layers.adminDraw.clearLayers();
+  const p1 = state.admin.connectFirst;
+  const statusEl = document.getElementById('admin-connect-status');
+  const cancelBtn = document.getElementById('btn-connect-cancel');
+  const undoBtn = document.getElementById('btn-connect-undo');
+
+  cancelBtn.classList.toggle('hidden', !p1);
+  undoBtn.classList.toggle('hidden', !state.admin.lastQuickFixId);
+
+  if (!p1) {
+    statusEl.textContent = 'Click first trail or road to connect';
+    return;
+  }
+
+  L.circleMarker([p1.lat, p1.lon], {
+    radius: 7,
+    fillColor: '#10b981',
+    color: '#ffffff',
+    weight: 2.5,
+    fillOpacity: 1,
+    interactive: false,
+  }).addTo(layers.adminDraw);
+
+  if (cursorPt) {
+    const ft = drawPathFeet([[p1.lat, p1.lon], cursorPt]);
+    statusEl.textContent = `From ${p1.label} → click 2nd trail/road (${ft} ft)`;
+    L.polyline([[p1.lat, p1.lon], cursorPt], {
+      color: '#ffffff',
+      weight: 6.5,
+      opacity: 0.85,
+      interactive: false,
+    }).addTo(layers.adminDraw);
+    L.polyline([[p1.lat, p1.lon], cursorPt], {
+      color: '#06b6d4',
+      weight: 3.5,
+      dashArray: '6, 5',
+      opacity: 0.95,
+      interactive: false,
+    }).addTo(layers.adminDraw);
+  } else {
+    statusEl.textContent = `Point 1: ${p1.label} — now click 2nd trail or road`;
+  }
+}
+
+async function handleQuickConnectClick(lat, lon, hintLabel) {
+  const snapped = snapToNearestRoadOrTrail(lat, lon, hintLabel);
+  if (!state.admin.connectFirst) {
+    state.admin.connectFirst = snapped;
+    renderQuickConnectPreview();
+    return;
+  }
+
+  const p1 = state.admin.connectFirst;
+  const p2 = snapped;
+  const distM = haversineMeters(p1.lat, p1.lon, p2.lat, p2.lon);
+  if (distM < 2.5) {
+    showToast('Click a different second trail or road to connect.');
+    return;
+  }
+
+  const distance_ft = Math.max(5, Math.round(distM * 3.28084));
+  const name =
+    p1.label === p2.label
+      ? `Connect: ${p1.label}`
+      : `Connect: ${p1.label} ↔ ${p2.label}`;
+
+  state.admin.connectFirst = null;
+  layers.adminDraw.clearLayers();
+
+  try {
+    const res = await fetch('/api/admin/trail-fix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add',
+        name,
+        category: 'manual_trail_connection',
+        notes: `Quick-connected ${p1.label} and ${p2.label} (${distance_ft} ft) in Admin Mode`,
+        enabled: true,
+        distance_ft,
+        coordinates: [
+          [p1.lon, p1.lat],
+          [p2.lon, p2.lat],
+        ],
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Failed to save connection');
+    state.manualFixes = data.trailFixes;
+    state.admin.lastQuickFixId = data.feature?.properties?.id || null;
+    state.admin.dirty = true;
+    renderManualFixes();
+    updateAdminCounts();
+    renderQuickConnectPreview();
+    showToast(`Saved ${state.admin.lastQuickFixId}: ${name} (${distance_ft} ft) — click Rebuild Graph when ready`, 3500);
+  } catch (err) {
+    renderQuickConnectPreview();
+    showToast(`Could not save connection: ${err.message}`, 4000);
+  }
+}
+
 function resetDrawTool() {
   state.admin.drawPoints = [];
+  state.admin.connectFirst = null;
   layers.adminDraw.clearLayers();
   document.getElementById('admin-trail-form').classList.add('hidden');
-  document.getElementById('admin-draw-bar').classList.toggle('hidden', !(state.admin.active && state.admin.tool === 'draw'));
-  renderAdminDrawPreview();
+  document
+    .getElementById('admin-connect-bar')
+    .classList.toggle('hidden', !(state.admin.active && state.admin.tool === 'connect'));
+  document
+    .getElementById('admin-draw-bar')
+    .classList.toggle('hidden', !(state.admin.active && state.admin.tool === 'draw'));
+  if (state.admin.active && state.admin.tool === 'connect') {
+    renderQuickConnectPreview();
+  } else {
+    renderAdminDrawPreview();
+  }
 }
 
 function setAdminTool(tool) {
   state.admin.tool = tool;
+  document.getElementById('btn-admin-connect').classList.toggle('active', tool === 'connect');
   document.getElementById('btn-admin-road').classList.toggle('active', tool === 'road');
   document.getElementById('btn-admin-draw').classList.toggle('active', tool === 'draw');
-  map.getContainer().style.cursor = state.admin.active && tool === 'draw' ? 'crosshair' : '';
+  map.getContainer().style.cursor =
+    state.admin.active && (tool === 'draw' || tool === 'connect') ? 'crosshair' : '';
   resetDrawTool();
   if (state.admin.active) {
-    showToast(
-      tool === 'draw'
-        ? 'Draw Trail: click points on the map to trace a missing path or underpass'
-        : 'Fix Road: click any road or manual trail fix on the map to edit'
-    );
+    const msgs = {
+      connect: 'Quick Connect: click two trails or roads to connect them instantly',
+      road: 'Fix Road: click any road or manual trail fix on the map to edit',
+      draw: 'Draw Trail: click multiple points on the map to trace a curved path',
+    };
+    showToast(msgs[tool]);
   }
 }
 
@@ -1865,7 +2067,7 @@ function toggleAdminMode(forceState) {
       cbMf.checked = true;
       layers.manualFixes.addTo(map);
     }
-    setAdminTool('road');
+    setAdminTool('connect');
     renderAdminRoadHighlights();
     updateAdminCounts();
   } else {
@@ -1879,8 +2081,29 @@ function toggleAdminMode(forceState) {
 function wireAdminMode() {
   document.getElementById('btn-admin-toggle').addEventListener('click', () => toggleAdminMode());
   document.getElementById('btn-admin-exit').addEventListener('click', () => toggleAdminMode(false));
+  document.getElementById('btn-admin-connect').addEventListener('click', () => setAdminTool('connect'));
   document.getElementById('btn-admin-road').addEventListener('click', () => setAdminTool('road'));
   document.getElementById('btn-admin-draw').addEventListener('click', () => setAdminTool('draw'));
+
+  document.getElementById('btn-connect-cancel').addEventListener('click', () => {
+    state.admin.connectFirst = null;
+    renderQuickConnectPreview();
+  });
+
+  document.getElementById('btn-connect-undo').addEventListener('click', async () => {
+    const id = state.admin.lastQuickFixId;
+    if (!id) return;
+    state.admin.lastQuickFixId = null;
+    await adminDeleteTrailFix(id);
+    renderQuickConnectPreview();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.admin.active && state.admin.tool === 'connect' && state.admin.connectFirst) {
+      state.admin.connectFirst = null;
+      renderQuickConnectPreview();
+    }
+  });
 
   document.getElementById('btn-draw-undo').addEventListener('click', () => {
     state.admin.drawPoints.pop();

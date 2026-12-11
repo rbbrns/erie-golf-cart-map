@@ -205,10 +205,13 @@
           <span class="admin-badge">⚙ ADMIN</span>
           <span id="admin-counts" class="admin-counts">0 road · 0 trail</span>
           <div class="admin-tool-group">
-            <button id="btn-admin-road" class="admin-btn active" title="Click any road on the map to edit speed, status, or direction">
+            <button id="btn-admin-connect" class="admin-btn active" title="Click two trails or roads to instantly connect them">
+              🔗 Quick Connect
+            </button>
+            <button id="btn-admin-road" class="admin-btn" title="Click any road on the map to edit speed, status, or direction">
               🛣️ Fix Road
             </button>
-            <button id="btn-admin-draw" class="admin-btn" title="Click points on the map to draw a missing trail or connector">
+            <button id="btn-admin-draw" class="admin-btn" title="Click multiple points on the map to trace a curved trail">
               ✏️ Draw Trail
             </button>
           </div>
@@ -219,6 +222,15 @@
             ⬇ Export
           </button>
           <button id="btn-admin-exit" class="admin-btn admin-btn-exit" title="Exit Admin Mode">Done</button>
+        </div>
+
+        <!-- Quick Connect Sub-Bar -->
+        <div id="admin-connect-bar" class="admin-subbar hidden">
+          <span id="admin-connect-status" class="admin-draw-status">Click first trail or road to connect</span>
+          <div class="admin-draw-actions">
+            <button id="btn-connect-cancel" class="admin-btn-sm hidden">Cancel Pt 1</button>
+            <button id="btn-connect-undo" class="admin-btn-sm hidden">Undo Last</button>
+          </div>
         </div>
 
         <!-- Draw Trail Sub-Bar -->
