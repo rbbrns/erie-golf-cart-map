@@ -125,6 +125,12 @@ function initMap() {
 
   L.control.zoom({ position: 'bottomright' }).addTo(map);
 
+  // Dedicated panes so active routes & reachability ALWAYS render above base road/trail layers
+  map.createPane('reachablePane');
+  map.getPane('reachablePane').style.zIndex = '430';
+  map.createPane('routePane');
+  map.getPane('routePane').style.zIndex = '460';
+
   canvasRenderer = L.canvas({ padding: 0.5, tolerance: 8 });
 
   basemaps = {
@@ -720,8 +726,8 @@ function computeAndRenderRoute() {
     return;
   }
 
-  // Draw crisp white halo + colored route segments
-  L.polyline(res.coords, { color: '#ffffff', weight: 10, opacity: 0.95 }).addTo(layers.route);
+  // Draw crisp white halo + colored route segments strictly above all road layers
+  L.polyline(res.coords, { color: '#ffffff', weight: 10, opacity: 0.95, pane: 'routePane' }).addTo(layers.route);
 
   for (const seg of res.segments) {
     let color = '#2563eb';
@@ -739,7 +745,7 @@ function computeAndRenderRoute() {
     } else if (seg.status === 'crossing') {
       color = '#f59e0b';
     }
-    L.polyline(seg.coords, { color, weight: 5.5, opacity: 0.96, dashArray }).addTo(layers.route);
+    L.polyline(seg.coords, { color, weight: 5.5, opacity: 0.96, dashArray, pane: 'routePane' }).addTo(layers.route);
   }
 
   // Highlight route crossings
@@ -750,6 +756,7 @@ function computeAndRenderRoute() {
       color: '#ffffff',
       weight: 2.5,
       fillOpacity: 1,
+      pane: 'routePane',
     })
       .bindPopup(`<div class="road-popup"><h4>Intersection Crossing</h4><div class="popup-meta">${escapeHtml(c.label)}</div></div>`)
       .addTo(layers.route);
