@@ -214,6 +214,9 @@
             <button id="btn-admin-draw" class="admin-btn" title="Click multiple points on the map to trace a curved trail">
               ✏️ Draw Trail
             </button>
+            <button id="btn-admin-list" class="admin-btn" title="View, locate, edit, or delete existing manual road and trail fixes">
+              📋 Fixes
+            </button>
           </div>
           <button id="btn-admin-rebuild" class="admin-btn admin-btn-rebuild" title="Bake saved road &amp; trail fixes into routing graph">
             ↻ Rebuild Graph
@@ -258,6 +261,18 @@
             <button id="btn-trail-submit" class="admin-btn-sm admin-btn-save">Save to Overlay</button>
             <button id="btn-trail-cancel-form" class="admin-btn-sm">Back</button>
           </div>
+        </div>
+        <!-- Manage Existing Manual Fixes Drawer -->
+        <div id="admin-fixes-panel" class="admin-fixes-panel hidden">
+          <div class="admin-fixes-toolbar">
+            <div class="admin-filter-tabs" id="admin-fix-filters">
+              <button class="admin-filter-btn active" data-filter="all">All</button>
+              <button class="admin-filter-btn" data-filter="trails">Trails</button>
+              <button class="admin-filter-btn" data-filter="roads">Roads</button>
+            </div>
+            <input id="admin-fix-search" type="text" placeholder="Filter fixes..." autocomplete="off" />
+          </div>
+          <div id="admin-fixes-list" class="admin-fixes-list"></div>
         </div>
       </div>
 

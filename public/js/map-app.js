@@ -23,6 +23,10 @@ const state = {
     active: false,
     tool: 'connect', // 'connect' | 'road' | 'draw'
     dirty: false,
+    listOpen: false,
+    listFilter: 'all', // 'all' | 'trails' | 'roads'
+    listQuery: '',
+    editingKey: null, // 'trail:FIX-01' | 'road:ROAD-001' | null
     drawPoints: [], // [[lat, lon], ...]
     connectFirst: null, // { lat, lon, label }
     lastQuickFixId: null,
@@ -1634,8 +1638,269 @@ function updateAdminCounts() {
   const rCount = (state.roadFixes?.fixes || []).length;
   const tCount = (state.manualFixes?.features || []).length;
   el.textContent = `${rCount} road · ${tCount} trail`;
+  const listBtn = document.getElementById('btn-admin-list');
+  if (listBtn) listBtn.textContent = `📋 Fixes (${rCount + tCount})`;
   const rbBtn = document.getElementById('btn-admin-rebuild');
   if (rbBtn) rbBtn.classList.toggle('is-dirty', state.admin.dirty);
+  if (state.admin.listOpen) renderAdminFixesList();
+}
+
+function renderAdminFixesList() {
+  const container = document.getElementById('admin-fixes-list');
+  if (!container) return;
+
+  const filter = state.admin.listFilter;
+  const q = state.admin.listQuery.trim().toLowerCase();
+  const rows = [];
+
+  if (filter === 'all' || filter === 'roads') {
+    for (const rf of state.roadFixes?.fixes || []) {
+      const hay = `${rf.id} ${rf.name} ${rf.status} ${rf.speed} ${rf.note || ''}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      rows.push({ kind: 'road', key: `road:${rf.id}`, data: rf });
+    }
+  }
+
+  if (filter === 'all' || filter === 'trails') {
+    for (const feat of state.manualFixes?.features || []) {
+      const p = feat.properties || {};
+      const hay = `${p.id} ${p.name} ${p.category} ${p.neighborhood || ''} ${p.notes || ''} ${p.evidence || ''}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      rows.push({ kind: 'trail', key: `trail:${p.id}`, data: feat });
+    }
+  }
+
+  if (rows.length === 0) {
+    container.innerHTML = '<div class="admin-fixes-empty">No matching manual fixes found.</div>';
+    return;
+  }
+
+  container.innerHTML = rows
+    .map((item) => {
+      const isEditing = state.admin.editingKey === item.key;
+
+      if (item.kind === 'road') {
+        const rf = item.data;
+        const dirLabel = Number(rf.oneway) === 0 ? '2-way' : Number(rf.oneway) === 1 ? '1-way' : '1-way rev';
+        return `
+          <div class="admin-fix-row" data-kind="road" data-id="${escapeHtml(rf.id)}">
+            <div class="admin-fix-head">
+              <div class="admin-fix-main">
+                <span class="admin-fix-id is-road">${escapeHtml(rf.id)}</span>
+                <span class="admin-fix-title" title="${escapeHtml(rf.name)}">${escapeHtml(rf.name)}</span>
+                <span class="admin-fix-meta">${rf.speed} mph · ${escapeHtml(rf.status)} · ${dirLabel}</span>
+              </div>
+              <div class="admin-fix-actions">
+                <button class="admin-icon-btn" data-act="locate" title="Zoom to road on map">⌖</button>
+                <button class="admin-icon-btn" data-act="edit" title="Edit road fix">✎</button>
+                <button class="admin-icon-btn danger" data-act="delete" title="Delete road fix">🗑</button>
+              </div>
+            </div>
+            ${
+              isEditing
+                ? `<div class="admin-inline-edit">
+                    <select data-f="status">
+                      <option value="allowed" ${rf.status === 'allowed' ? 'selected' : ''}>Allowed (≤25 mph)</option>
+                      <option value="prohibited" ${rf.status === 'prohibited' ? 'selected' : ''}>Prohibited (&gt;25 mph)</option>
+                      <option value="exempt" ${rf.status === 'exempt' ? 'selected' : ''}>Exempt (§ 6-11-14)</option>
+                    </select>
+                    <select data-f="speed">
+                      ${[15, 20, 25, 30, 35, 40, 45, 50, 55]
+                        .map((s) => `<option value="${s}" ${Number(rf.speed) === s ? 'selected' : ''}>${s} mph</option>`)
+                        .join('')}
+                    </select>
+                    <select data-f="oneway" class="admin-inline-full">
+                      <option value="0" ${Number(rf.oneway) === 0 ? 'selected' : ''}>Two-Way</option>
+                      <option value="1" ${Number(rf.oneway) === 1 ? 'selected' : ''}>One-Way (Forward)</option>
+                      <option value="-1" ${Number(rf.oneway) === -1 ? 'selected' : ''}>One-Way (Reverse)</option>
+                    </select>
+                    <input type="text" data-f="note" class="admin-inline-full" value="${escapeHtml(rf.note || '')}" placeholder="Optional note..." />
+                    <div class="admin-inline-btns">
+                      <button class="admin-btn-sm" data-act="cancel-edit">Cancel</button>
+                      <button class="admin-btn-sm admin-btn-save" data-act="save-edit">Save</button>
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>`;
+      }
+
+      const feat = item.data;
+      const p = feat.properties || {};
+      const enabled = isManualFixEnabled(p);
+      return `
+        <div class="admin-fix-row ${enabled ? '' : 'is-disabled'}" data-kind="trail" data-id="${escapeHtml(p.id)}">
+          <div class="admin-fix-head">
+            <div class="admin-fix-main">
+              <input type="checkbox" data-act="toggle" ${enabled ? 'checked' : ''} title="Enable/disable in trail routing" />
+              <span class="admin-fix-id ${enabled ? '' : 'is-off'}">${escapeHtml(p.id)}</span>
+              <span class="admin-fix-title" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+              <span class="admin-fix-meta">${p.distance_ft || '?'} ft</span>
+            </div>
+            <div class="admin-fix-actions">
+              <button class="admin-icon-btn" data-act="locate" title="Zoom to trail fix on map">⌖</button>
+              <button class="admin-icon-btn" data-act="edit" title="Edit trail fix">✎</button>
+              <button class="admin-icon-btn danger" data-act="delete" title="Delete trail fix">🗑</button>
+            </div>
+          </div>
+          ${
+            isEditing
+              ? `<div class="admin-inline-edit">
+                  <input type="text" data-f="name" value="${escapeHtml(p.name || '')}" placeholder="Trail fix name" />
+                  <select data-f="category">
+                    <option value="manual_trail_connection" ${p.category === 'manual_trail_connection' ? 'selected' : ''}>Manual Trail Connection</option>
+                    <option value="osm_underpass_bridge" ${p.category === 'osm_underpass_bridge' ? 'selected' : ''}>Underpass / Bridge / Crossing</option>
+                    <option value="wide_sidewalk_bridge" ${p.category === 'wide_sidewalk_bridge' ? 'selected' : ''}>Wide Concrete Path Bridge</option>
+                    <option value="arterial_crossing_gap" ${p.category === 'arterial_crossing_gap' ? 'selected' : ''}>Arterial Trail Crossing</option>
+                  </select>
+                  <input type="text" data-f="notes" class="admin-inline-full" value="${escapeHtml(p.notes || p.evidence || '')}" placeholder="Notes / verification details" />
+                  <div class="admin-inline-btns">
+                    <button class="admin-btn-sm" data-act="cancel-edit">Cancel</button>
+                    <button class="admin-btn-sm admin-btn-save" data-act="save-edit">Save</button>
+                  </div>
+                </div>`
+              : ''
+          }
+        </div>`;
+    })
+    .join('');
+
+  container.querySelectorAll('.admin-fix-row').forEach((rowEl) => {
+    const kind = rowEl.dataset.kind;
+    const id = rowEl.dataset.id;
+
+    rowEl.addEventListener('change', async (ev) => {
+      if (ev.target.dataset.act === 'toggle' && kind === 'trail') {
+        const feat = (state.manualFixes?.features || []).find((f) => f.properties?.id === id);
+        if (feat) {
+          await adminUpdateTrailFix(id, { enabled: ev.target.checked }, feat.properties?.edgeId);
+        }
+      }
+    });
+
+    rowEl.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+
+      if (kind === 'trail') {
+        const feat = (state.manualFixes?.features || []).find((f) => f.properties?.id === id);
+        if (!feat) return;
+        const p = feat.properties || {};
+
+        if (act === 'locate') {
+          const coords = (feat.geometry?.coordinates || []).map((c) => [c[1], c[0]]);
+          if (coords.length >= 2) {
+            const padLeft = window.innerWidth > 780 ? 405 : 28;
+            const barH = (document.getElementById('admin-bar')?.offsetHeight || 140) + 32;
+            map.fitBounds(L.latLngBounds(coords), {
+              paddingTopLeft: [padLeft, Math.min(barH, window.innerHeight * 0.62)],
+              paddingBottomRight: [240, 64],
+              maxZoom: 18,
+            });
+          }
+        } else if (act === 'edit') {
+          state.admin.editingKey = state.admin.editingKey === `trail:${id}` ? null : `trail:${id}`;
+          renderAdminFixesList();
+        } else if (act === 'cancel-edit') {
+          state.admin.editingKey = null;
+          renderAdminFixesList();
+        } else if (act === 'save-edit') {
+          const name = rowEl.querySelector('[data-f="name"]').value.trim();
+          const category = rowEl.querySelector('[data-f="category"]').value;
+          const notes = rowEl.querySelector('[data-f="notes"]').value.trim();
+          state.admin.editingKey = null;
+          await adminUpdateTrailFix(id, { name, category, notes, enabled: isManualFixEnabled(p) }, p.edgeId);
+        } else if (act === 'delete') {
+          if (state.admin.editingKey === `trail:${id}`) state.admin.editingKey = null;
+          await adminDeleteTrailFix(id, p.edgeId);
+        }
+      } else if (kind === 'road') {
+        const rf = (state.roadFixes?.fixes || []).find((f) => f.id === id);
+        if (!rf) return;
+
+        if (act === 'locate') {
+          const padLeft = window.innerWidth > 780 ? 405 : 28;
+          const barH = (document.getElementById('admin-bar')?.offsetHeight || 140) + 32;
+          const b = L.latLngBounds([
+            [rf.midLat - 0.0003, rf.midLon - 0.0004],
+            [rf.midLat + 0.0003, rf.midLon + 0.0004],
+          ]);
+          map.fitBounds(b, {
+            paddingTopLeft: [padLeft, Math.min(barH, window.innerHeight * 0.62)],
+            paddingBottomRight: [240, 64],
+            maxZoom: 17,
+          });
+        } else if (act === 'edit') {
+          state.admin.editingKey = state.admin.editingKey === `road:${id}` ? null : `road:${id}`;
+          renderAdminFixesList();
+        } else if (act === 'cancel-edit') {
+          state.admin.editingKey = null;
+          renderAdminFixesList();
+        } else if (act === 'save-edit') {
+          const updated = {
+            ...rf,
+            status: rowEl.querySelector('[data-f="status"]').value,
+            speed: Number(rowEl.querySelector('[data-f="speed"]').value),
+            oneway: Number(rowEl.querySelector('[data-f="oneway"]').value),
+            note: rowEl.querySelector('[data-f="note"]').value.trim(),
+          };
+          state.admin.editingKey = null;
+          try {
+            const res = await fetch('/api/admin/road-fix', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'upsert', fix: updated }),
+            });
+            const data = await res.json();
+            if (!data.ok) throw new Error(data.error || 'Failed to update road fix');
+            state.roadFixes = data.roadFixes;
+            const matchedEdge = state.network.edges.find((e) => e.rf === id) ||
+              state.network.edges.find((e) => {
+                const m = e.c[Math.floor(e.c.length / 2)];
+                return haversineMeters(m[0], m[1], rf.midLat, rf.midLon) < 20;
+              });
+            if (matchedEdge) {
+              matchedEdge.s = updated.status;
+              matchedEdge.sp = updated.speed;
+              matchedEdge.ow = updated.oneway;
+              matchedEdge.r = updated.note || 'Manual Admin road fix';
+              state.router = new GolfCartRouter(state.network);
+            }
+            state.admin.dirty = true;
+            renderRoadNetwork();
+            renderAdminRoadHighlights();
+            updateAdminCounts();
+            refreshActiveMode();
+            showToast(`Updated road fix ${id} (${updated.speed} mph, ${updated.status})`);
+          } catch (err) {
+            showToast(`Update failed: ${err.message}`, 4000);
+          }
+        } else if (act === 'delete') {
+          if (state.admin.editingKey === `road:${id}`) state.admin.editingKey = null;
+          try {
+            const res = await fetch('/api/admin/road-fix', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'delete', id }),
+            });
+            const data = await res.json();
+            if (!data.ok) throw new Error(data.error || 'Failed to delete road fix');
+            state.roadFixes = data.roadFixes;
+            for (const e of state.network.edges) {
+              if (e.rf === id) e.rf = '';
+            }
+            state.admin.dirty = true;
+            renderAdminRoadHighlights();
+            updateAdminCounts();
+            showToast(`Removed road fix ${id} — click Rebuild Graph to restore original data`);
+          } catch (err) {
+            showToast(`Delete failed: ${err.message}`, 4000);
+          }
+        }
+      }
+    });
+  });
 }
 
 function renderAdminRoadHighlights() {
@@ -2072,6 +2337,10 @@ function toggleAdminMode(forceState) {
     updateAdminCounts();
   } else {
     resetDrawTool();
+    state.admin.listOpen = false;
+    state.admin.editingKey = null;
+    document.getElementById('admin-fixes-panel').classList.add('hidden');
+    document.getElementById('btn-admin-list').classList.remove('active');
     map.getContainer().style.cursor = '';
     layers.adminRoadHighlight.clearLayers();
     map.closePopup();
@@ -2084,6 +2353,27 @@ function wireAdminMode() {
   document.getElementById('btn-admin-connect').addEventListener('click', () => setAdminTool('connect'));
   document.getElementById('btn-admin-road').addEventListener('click', () => setAdminTool('road'));
   document.getElementById('btn-admin-draw').addEventListener('click', () => setAdminTool('draw'));
+
+  document.getElementById('btn-admin-list').addEventListener('click', () => {
+    state.admin.listOpen = !state.admin.listOpen;
+    document.getElementById('btn-admin-list').classList.toggle('active', state.admin.listOpen);
+    document.getElementById('admin-fixes-panel').classList.toggle('hidden', !state.admin.listOpen);
+    if (state.admin.listOpen) renderAdminFixesList();
+  });
+
+  document.querySelectorAll('#admin-fix-filters .admin-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#admin-fix-filters .admin-filter-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.admin.listFilter = btn.dataset.filter;
+      renderAdminFixesList();
+    });
+  });
+
+  document.getElementById('admin-fix-search').addEventListener('input', (e) => {
+    state.admin.listQuery = e.target.value;
+    renderAdminFixesList();
+  });
 
   document.getElementById('btn-connect-cancel').addEventListener('click', () => {
     state.admin.connectFirst = null;

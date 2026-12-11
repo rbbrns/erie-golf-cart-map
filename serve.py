@@ -179,6 +179,8 @@ class ErieMapHandler(http.server.SimpleHTTPRequestHandler):
                         p["enabled"] = bool(payload["enabled"])
                     if "name" in payload and str(payload["name"]).strip():
                         p["name"] = str(payload["name"]).strip()
+                    if "category" in payload and str(payload["category"]).strip():
+                        p["category"] = str(payload["category"]).strip()
                     if "notes" in payload:
                         p["notes"] = str(payload["notes"]).strip()
                         if p["notes"]:
