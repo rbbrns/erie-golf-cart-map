@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Erie, CO Golf Cart Navigation Map (§ 6-11-14)</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Full-bleed Map -->
+      <div id="map" role="application" aria-label="Erie Colorado Golf Cart Navigation Map"></div>
+
+      <!-- Mobile Panel Toggle -->
+      <button id="mobile-toggle" class="mobile-toggle" aria-label="Toggle navigation panel">
+        <span id="mobile-toggle-label">Menu &amp; Route</span>
+      </button>
+
+      <!-- Floating Left Control Panel -->
+      <aside id="sidebar" class="sidebar">
+        <header class="brand-header">
+          <div class="brand-title-row">
+            <div class="brand-badge" aria-hidden="true">⛳</div>
+            <div>
+              <h1>Erie Golf Cart Map</h1>
+              <p class="subtitle">Town of Erie, CO · Municipal Code § 6-11-14</p>
+            </div>
+          </div>
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="route" role="tab" aria-selected="true">Route</button>
+            <button class="tab-btn" data-tab="reach" role="tab" aria-selected="false">Reachable</button>
+            <button class="tab-btn" data-tab="rules" role="tab" aria-selected="false">Erie Rules</button>
+          </div>
+        </header>
+
+        <!-- TAB 1: ROUTE PLANNER -->
+        <section id="tab-route" class="tab-panel active">
+          <div class="route-inputs">
+            <div class="input-row">
+              <span class="dot dot-start" title="Start">A</span>
+              <div class="search-wrap">
+                <input
+                  id="start-input"
+                  type="text"
+                  placeholder="Start: street, park, or click map"
+                  autocomplete="off"
+                />
+                <div id="start-results" class="autocomplete-list hidden"></div>
+              </div>
+              <button id="btn-pick-start" class="icon-btn" title="Click map to set Start">📍</button>
+            </div>
+
+            <div class="input-row">
+              <span class="dot dot-end" title="Destination">B</span>
+              <div class="search-wrap">
+                <input
+                  id="end-input"
+                  type="text"
+                  placeholder="Destination: Briggs St, park, street..."
+                  autocomplete="off"
+                />
+                <div id="end-results" class="autocomplete-list hidden"></div>
+              </div>
+              <button id="btn-pick-end" class="icon-btn" title="Click map to set Destination">🎯</button>
+            </div>
+
+            <div class="route-actions">
+              <button id="btn-swap" class="btn-secondary" title="Swap start and destination">⇅ Swap</button>
+              <button id="btn-gps-start" class="btn-secondary" title="Use my current location as Start">◎ My Location</button>
+              <button id="btn-clear-route" class="btn-ghost" title="Clear route">Clear</button>
+            </div>
+          </div>
+
+          <!-- Shared Rule Configuration Slot (Route & Reachable share identical controls) -->
+          <div id="route-rule-slot">
+            <div id="shared-rule-config" class="section-block">
+              <div class="section-label">Intersection Crossing Policy</div>
+              <div class="segmented" id="crossing-mode-group">
+                <button class="seg-btn active" data-mode="all" title="Allow direct at-grade crossings across >25 mph roads (prefers signals)">
+                  All At-Grade
+                </button>
+                <button class="seg-btn" data-mode="signalized" title="Cross >25 mph roads only at traffic signals or roundabouts">
+                  Signals Only
+                </button>
+                <button class="seg-btn" data-mode="none" title="Never cross any >25 mph roadway">
+                  No Crossings
+                </button>
+              </div>
+
+              <div class="toggle-grid">
+                <label class="checkbox-row" title="Erie § 6-11-14 lets residents on restricted streets take the shortest route to the nearest legal street">
+                  <input type="checkbox" id="opt-residence" checked />
+                  <span>Shortest home-access exception</span>
+                </label>
+                <label class="checkbox-row" title="Allow direct perpendicular crossings of state highways (SH 7 / Baseline Rd) where signals exist">
+                  <input type="checkbox" id="opt-state-hwy" checked />
+                  <span>Allow state hwy crossings (caution)</span>
+                </label>
+              </div>
+
+              <!-- Rule-Bending / What-If Options -->
+              <details class="bend-card" id="bend-details">
+                <summary class="bend-summary">
+                  <span>Rule-Bending Options</span>
+                  <span id="bend-status-pill" class="bend-pill">Off (Legal Only)</span>
+                </summary>
+                <div class="bend-body">
+                  <p class="bend-warning">
+                    ⚠️ For "what-if" planning only — paths/trails and &gt;25 mph roads are not legal under Erie § 6-11-14.
+                  </p>
+
+                  <div class="bend-option">
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="opt-bend-trails" />
+                      <span>Use paths / trails up to <strong id="val-bend-trails">500 ft</strong></span>
+                    </label>
+                    <div class="bend-slider-row">
+                      <input type="range" id="rng-bend-trails" min="100" max="5280" step="50" value="500" disabled />
+                    </div>
+                  </div>
+
+                  <div class="bend-option">
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="opt-bend-fast" />
+                      <span>Use roads ≤</span>
+                      <select id="sel-bend-mph" class="inline-select" disabled>
+                        <option value="30">30 mph</option>
+                        <option value="35" selected>35 mph</option>
+                        <option value="40">40 mph</option>
+                        <option value="45">45 mph</option>
+                      </select>
+                      <span>up to <strong id="val-bend-fast">500 ft</strong></span>
+                    </label>
+                    <div class="bend-slider-row">
+                      <input type="range" id="rng-bend-fast" min="100" max="5280" step="50" value="500" disabled />
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <!-- Route Status / Results -->
+          <div id="route-output" class="route-output">
+            <div class="empty-state">
+              Enter an Erie address, search landmarks above, or click any two streets on the map to plan a golf cart trip.
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: REACHABLE ZONE EXPLORER -->
+        <section id="tab-reach" class="tab-panel">
+          <div class="section-block">
+            <p class="helper-text">
+              Erie's &gt;25 mph arterials divide town into pockets. Enter your home address or click the map to highlight reachable streets and cut-off neighborhoods.
+            </p>
+            <div class="input-row">
+              <span class="dot dot-home">H</span>
+              <div class="search-wrap">
+                <input id="reach-input" type="text" placeholder="Enter Erie address, street, or neighborhood..." autocomplete="off" />
+                <div id="reach-results" class="autocomplete-list hidden"></div>
+              </div>
+              <button id="btn-pick-reach" class="icon-btn" title="Click map to pick Home / Start">📍</button>
+            </div>
+            <div class="route-actions">
+              <button id="btn-gps-reach" class="btn-secondary" title="Use my current location as Home / Start">◎ My Location</button>
+              <button id="btn-clear-reach" class="btn-ghost">Clear</button>
+            </div>
+          </div>
+
+          <!-- Shared Rule Configuration mounts here when Reachable tab is active -->
+          <div id="reach-rule-slot"></div>
+
+          <div id="reach-output" class="reach-output">
+            <div class="empty-state">
+              Enter an address or pick a starting point to illuminate reachable streets and cut-off Erie neighborhoods.
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: ERIE RULES & CHECKLIST -->
+        <section id="tab-rules" class="tab-panel">
+          <div id="rules-content" class="rules-content"></div>
+        </section>
+
+        <footer class="sidebar-footer">
+          <span id="override-summary">Data: Town of Erie GIS + OpenStreetMap</span>
+          <div class="footer-actions">
+            <button id="btn-admin-toggle" class="link-btn-muted hidden" title="Toggle Admin Mode to fix roads and trails">⚙ Admin</button>
+            <button id="btn-open-disclaimer" class="link-btn-muted" title="View legal &amp; safety disclaimer">Disclaimer</button>
+            <button id="btn-reset-overrides" class="link-btn hidden">Reset overrides</button>
+          </div>
+        </footer>
+      </aside>
+
+      <!-- Admin Mode Floating Toolbar -->
+      <div id="admin-bar" class="admin-bar hidden" role="region" aria-label="Admin Mode Tools">
+        <div class="admin-row">
+          <span class="admin-badge">⚙ ADMIN</span>
+          <span id="admin-counts" class="admin-counts">0 road · 0 trail</span>
+          <div class="admin-tool-group">
+            <button id="btn-admin-road" class="admin-btn active" title="Click any road on the map to edit speed, status, or direction">
+              🛣️ Fix Road
+            </button>
+            <button id="btn-admin-draw" class="admin-btn" title="Click points on the map to draw a missing trail or connector">
+              ✏️ Draw Trail
+            </button>
+          </div>
+          <button id="btn-admin-rebuild" class="admin-btn admin-btn-rebuild" title="Bake saved road &amp; trail fixes into routing graph">
+            ↻ Rebuild Graph
+          </button>
+          <button id="btn-admin-export" class="admin-btn" title="Download JSON backup of manual road &amp; trail fixes">
+            ⬇ Export
+          </button>
+          <button id="btn-admin-exit" class="admin-btn admin-btn-exit" title="Exit Admin Mode">Done</button>
+        </div>
+
+        <!-- Draw Trail Sub-Bar -->
+        <div id="admin-draw-bar" class="admin-subbar hidden">
+          <span id="admin-draw-status" class="admin-draw-status">Click map to place trail points (0 pts · 0 ft)</span>
+          <div class="admin-draw-actions">
+            <button id="btn-draw-undo" class="admin-btn-sm">Undo</button>
+            <button id="btn-draw-finish" class="admin-btn-sm admin-btn-save" disabled>Save Trail…</button>
+            <button id="btn-draw-cancel" class="admin-btn-sm">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Save Drawn Trail Form -->
+        <div id="admin-trail-form" class="admin-trail-form hidden">
+          <input id="input-trail-name" type="text" placeholder="Trail name (e.g. Coal Creek Underpass)" />
+          <select id="sel-trail-cat">
+            <option value="manual_trail_connection">Manual Trail Connection</option>
+            <option value="osm_underpass_bridge">Underpass / Bridge / Crossing</option>
+            <option value="arterial_crossing_gap">Arterial Trail Crossing</option>
+            <option value="wide_sidewalk_bridge">Wide Concrete Path Bridge</option>
+          </select>
+          <input id="input-trail-notes" type="text" placeholder="Optional note (e.g. paved 8ft path)" />
+          <div class="admin-form-actions">
+            <label class="admin-check"><input type="checkbox" id="cb-trail-enabled" checked /> Active in routing</label>
+            <button id="btn-trail-submit" class="admin-btn-sm admin-btn-save">Save to Overlay</button>
+            <button id="btn-trail-cancel-form" class="admin-btn-sm">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live GPS Banner (shown when GPS tracking is active) -->
+      <div id="gps-banner" class="gps-banner hidden">
+        <div class="gps-dot-pulse"></div>
+        <div class="gps-info">
+          <div id="gps-street" class="gps-street">Locating...</div>
+          <div id="gps-status" class="gps-status">Waiting for GPS signal</div>
+        </div>
+        <button id="btn-gps-stop" class="btn-ghost-sm">Stop</button>
+      </div>
+
+      <!-- Top-Right Map Layer & Basemap Controls -->
+      <div class="map-controls-tr">
+        <div class="control-card basemap-card">
+          <button class="bm-btn active" data-basemap="light" title="Clean light cartography">Light</button>
+          <button class="bm-btn" data-basemap="streets" title="Standard color streets">Streets</button>
+          <button class="bm-btn" data-basemap="satellite" title="Aerial satellite imagery">Satellite</button>
+        </div>
+
+        <details class="control-card layers-card" open>
+          <summary>Map Layers &amp; Legend</summary>
+          <div class="layer-list">
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-allowed" checked />
+              <span class="swatch swatch-allowed"></span>
+              <span>Allowed (≤ 25 mph)</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-prohibited" checked />
+              <span class="swatch swatch-prohibited"></span>
+              <span>Prohibited (&gt; 25 mph / Hwy)</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-crossings" checked />
+              <span class="swatch swatch-crossing"></span>
+              <span>Intersection Crossings</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-trails" />
+              <span class="swatch swatch-trail"></span>
+              <span>Town Trails (No Golf Carts)</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-manual-fixes" />
+              <span class="swatch swatch-manual-fix"></span>
+              <span>Manual Trail Fixes <span id="mf-count-label"></span></span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="lyr-boundary" checked />
+              <span class="swatch swatch-boundary"></span>
+              <span>Town of Erie Boundary</span>
+            </label>
+          </div>
+        </details>
+      </div>
+
+      <!-- Bottom-Right Floating Action Buttons -->
+      <div class="map-fab-br">
+        <button id="btn-gps-follow" class="fab" title="Live GPS Golf-Cart Mode">
+          <span>◎</span>
+          <span class="fab-label">Live GPS</span>
+        </button>
+        <button id="btn-recenter" class="fab fab-secondary" title="Center on Erie, Colorado">⌖</button>
+      </div>
+
+      <!-- Persistent Map Disclaimer Pill -->
+      <button id="disclaimer-pill" class="disclaimer-pill" title="Read safety &amp; legal disclaimer">
+        ⚠️ Unofficial map · Always verify posted speed signs
+      </button>
+
+      <!-- Warning / Disclaimer Modal Overlay -->
+      <div
+        id="disclaimer-modal"
+        class="modal-backdrop hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="disclaimer-title"
+      >
+        <div class="modal-card">
+          <div class="modal-header">
+            <span class="modal-warn-icon" aria-hidden="true">⚠️</span>
+            <div>
+              <h2 id="disclaimer-title">Safety &amp; Legal Disclaimer</h2>
+              <p class="modal-sub">Unofficial Erie, Colorado Golf Cart Navigation Aid</p>
+            </div>
+          </div>
+          <div class="modal-body">
+            <p>
+              This map is an <strong>unofficial navigation aid</strong> built from Town of Erie GIS and OpenStreetMap data, provided <strong>"as is" with no guarantee</strong> of accuracy, completeness, or legality.
+            </p>
+            <p>
+              <strong>Use at your own risk.</strong> Speed limits, construction zones, and local ordinances can change at any time—always obey posted signs, traffic laws, and Erie Police guidance.
+            </p>
+            <p>
+              Review the official Town of Erie regulations at
+              <a href="https://www.erieco.gov/2009/Other-Vehicles" target="_blank" rel="noopener">erieco.gov/2009/Other-Vehicles</a>
+              or
+              <a
+                href="https://library.municode.com/co/erie/codes/code_of_ordinances?nodeId=TIT6POTRRE_CH11MOVETR_6-11-14OPGOCA"
+                target="_blank"
+                rel="noopener"
+              >Erie Municipal Code § 6-11-14</a>.
+            </p>
+          </div>
+          <div class="modal-footer">
+            <a
+              href="https://www.erieco.gov/2009/Other-Vehicles"
+              target="_blank"
+              rel="noopener"
+              class="btn-secondary modal-link"
+            >
+              Official Erie Rules ↗
+            </a>
+            <button id="btn-accept-disclaimer" class="btn-primary modal-accept">
+              I Understand — Open Map
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Toast Notification -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script type="module" src="js/map-app.js"></script>
+  </body>
+</html>

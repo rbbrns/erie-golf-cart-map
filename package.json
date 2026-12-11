@@ -1,0 +1,12 @@
+{
+  "name": "erie-golf-cart-map",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive golf cart navigation map for Erie, Colorado (Town Code § 6-11-14)",
+  "scripts": {
+    "test": "node --test tests/router.test.mjs",
+    "serve": "python3 serve.py",
+    "build-data": "python3 scripts/build_network.py"
+  }
+}

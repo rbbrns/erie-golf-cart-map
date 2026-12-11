@@ -1,0 +1,4 @@
+{
+  "description": "Manual road overrides for Erie Golf Cart Navigation Map. Matched by midpoint coordinates + street name so fixes survive network rebuilds.",
+  "fixes": []
+}

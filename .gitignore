@@ -1,0 +1,7 @@
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
+
+# Raw GIS/OSM downloads (~26 MB) can be re-fetched anytime via scripts/fetch_erie_data.py
+data/raw/
